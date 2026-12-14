@@ -308,6 +308,59 @@ SubjectID,Target,Prediction
 ### Using GPU
 By default, GaNDLF will use GPU accelerator if `CUDA_VISIBLE_DEVICES` environment variable is set [ref](https://developer.nvidia.com/blog/cuda-pro-tip-control-gpu-visibility-cuda_visible_devices/). To explicitly configure usage of GPU/CPU, you can set the `accelerator` key in the configuration file to `cuda` or `cpu`. By default, it is set to `auto`, which will use GPU if available, otherwise CPU.
 
+### Experimental DirectML support on Windows
+
+Use `accelerator: directml` to run a 2D radiology segmentation model on one
+DirectX 12 adapter, including an AMD Radeon GPU. Automatic device selection
+does not enable DirectML. An explicit request fails if the adapter or the
+optional package is missing.
+
+Start in a separate environment from a checkout of GaNDLF. The
+[DirectML preview](https://pypi.org/project/torch-directml/0.2.5.dev240914/)
+requires PyTorch 2.4.1 and torchvision 0.19.1. Installing it in a shared
+environment can replace an existing PyTorch build.
+
+```powershell
+py -3.10 -m venv .venv-dml
+.\.venv-dml\Scripts\Activate.ps1
+python -m pip install "setuptools<81" -e ".[directml]"
+python -m pip check
+python -c "import torch_directml as d; print([(i, d.device_name(i)) for i in range(d.device_count())])"
+```
+
+Start with [the sample configuration](../samples/config_directml.yaml).
+Use a CSV with `SubjectID,Channel_0,Label`, at least two subjects, and matching
+image and mask geometry. The sample uses binary labels 0 and 1. Adjust
+`num_channels` when adding input channels. Choose a patch size divisible by
+16 and no larger than the image in each in-plane dimension.
+
+```powershell
+gandlf run --train --config samples/config_directml.yaml --input-data train.csv --model-dir model
+gandlf run --infer --config samples/config_directml.yaml --input-data predict.csv --model-dir model
+```
+
+Set `devices: [0]` to select adapter zero. The default `auto` and a device
+count of `1` both select the system default adapter. Use one node,
+`strategy: auto`, float32 precision, and `model.amp: false`. The supported
+models are `unet` and `resunet`. For NIfTI volumes, GaNDLF samples patches
+one slice deep and assembles the predictions on the original grid. The
+network performs 2D convolutions and sees no adjacent slices. Distributed
+training, differential privacy and ONNX export are outside this mode.
+Use a fresh model directory for training. This example covers training
+from scratch and inference, and does not validate resuming a training run.
+
+GaNDLF saves the model and optimizer tensors on CPU for portability. Use
+only trusted model directories and checkpoints. DirectML operator support
+depends on the driver and hardware. Lightning's GPU availability line can
+report `False` for this custom accelerator. Check the `Using DirectML adapter`
+log entry to identify the selected GPU. To check training and prediction on
+synthetic data, run the following command. The hardware tests skip when
+DirectML is unavailable.
+
+```powershell
+python -m pytest --noconftest -q -rs testing/test_generic_directml.py testing/test_generic_dataloaders.py testing/test_generic_adopt.py
+```
+
 ### Multi-GPU training
 
 GaNDLF enables relatively straightforward multi-GPU training. Simply set the `CUDA_VISIBLE_DEVICES` environment variable includes the GPU IDs you want to use (see above paragraph for reference about this variable). GaNDLF will automatically distribute the training across the GPUs using Distributed Data Parallel (DDP) strategy. To explicitly set the strategy, set the `strategy` key in the configuration file to `ddp`. By default, it is set to `auto`, which will use DDP if multiple GPUs are available, otherwise single GPU or CPU.

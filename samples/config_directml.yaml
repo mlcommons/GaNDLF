@@ -1,0 +1,30 @@
+# Single-adapter radiology example for binary labels 0 and 1.
+accelerator: directml
+devices: auto
+precision: "32-true"
+num_workers_dataloader: 0
+q_num_workers: 0
+q_max_length: 4
+q_samples_per_volume: 1
+modality: rad
+model:
+  architecture: resunet
+  dimension: 2
+  num_channels: 1
+  base_filters: 16
+  norm_type: batch
+  class_list: [0, 1]
+  final_layer: softmax
+  amp: false
+patch_size: [128, 128]
+data_preprocessing:
+  normalize:
+batch_size: 1
+num_epochs: 1
+optimizer: adam
+loss_function: dc
+metrics: [dice]
+nested_training:
+  testing: 1
+  validation: -2
+save_output: true
