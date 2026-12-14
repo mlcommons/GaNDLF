@@ -29,6 +29,7 @@ class DirectMLAccelerator(Accelerator):
 
     @staticmethod
     def is_available() -> bool:
+        """Check the optional runtime only when DirectML is requested."""
         try:
             import torch_directml
         except (ImportError, OSError):
@@ -37,19 +38,23 @@ class DirectMLAccelerator(Accelerator):
 
     @staticmethod
     def auto_device_count() -> int:
+        """Use a single adapter per process."""
         return 1
 
     @staticmethod
     def parse_devices(devices: int | str | list[int]) -> list[int]:
-        """A count of one uses the default adapter. A list selects its index."""
+        """Resolve the default adapter or validate an explicit list of one index."""
         import torch_directml
 
-        if devices in ("auto", "1") or (type(devices) is int and devices == 1):
+        if devices in ("auto", "1") or (
+            isinstance(devices, int) and not isinstance(devices, bool) and devices == 1
+        ):
             return [torch_directml.default_device()]
         if (
             isinstance(devices, list)
             and len(devices) == 1
-            and type(devices[0]) is int
+            and isinstance(devices[0], int)
+            and not isinstance(devices[0], bool)
             and 0 <= devices[0] < torch_directml.device_count()
         ):
             return devices
@@ -59,6 +64,7 @@ class DirectMLAccelerator(Accelerator):
 
     @staticmethod
     def get_parallel_devices(devices: list[int]) -> list[torch.device]:
+        """Return the selected adapter as a PyTorch device."""
         import torch_directml
 
         return [torch_directml.device(devices[0])]
@@ -78,6 +84,32 @@ class DirectMLAccelerator(Accelerator):
 
     def teardown(self) -> None:
         """DirectML owns the adapter lifetime."""
+
+
+def _validate_directml(parameters: dict, precision: str) -> None:
+    """Reject incompatible modes before initializing the adapter."""
+    model = parameters["model"]
+    if (
+        parameters.get("strategy", "auto") != "auto"
+        or parameters.get("num_nodes", 1) != 1
+    ):
+        raise ValueError("DirectML requires strategy: auto and one node.")
+    if precision not in ("32", "32-true") or model.get("amp"):
+        raise ValueError("DirectML requires float32 precision and model.amp: false.")
+    if (
+        parameters["modality"] != "rad"
+        or parameters["problem_type"] != "segmentation"
+        or model.get("type", "torch") != "torch"
+        or model["dimension"] != 2
+        or model["architecture"] not in ("unet", "resunet")
+    ):
+        raise ValueError(
+            "DirectML supports 2D radiology segmentation with UNet or ResUNet."
+        )
+    if model.get("onnx_export") or parameters.get("differential_privacy"):
+        raise ValueError(
+            "DirectML does not support ONNX export or differential privacy."
+        )
 
 
 def trainer_device_options(parameters: dict) -> dict:
@@ -106,27 +138,7 @@ def trainer_device_options(parameters: dict) -> dict:
         raise ValueError(f"Invalid precision selected: {precision}")
 
     if accelerator == "directml":
-        model = parameters["model"]
-        if strategy != "auto" or num_nodes != 1:
-            raise ValueError("DirectML requires strategy: auto and one node.")
-        if precision not in ("32", "32-true") or model.get("amp"):
-            raise ValueError(
-                "DirectML requires float32 precision and model.amp: false."
-            )
-        if (
-            parameters["modality"] != "rad"
-            or parameters["problem_type"] != "segmentation"
-            or model.get("type", "torch") != "torch"
-            or model["dimension"] != 2
-            or model["architecture"] not in ("unet", "resunet")
-        ):
-            raise ValueError(
-                "DirectML supports 2D radiology segmentation with UNet or ResUNet."
-            )
-        if model.get("onnx_export") or parameters.get("differential_privacy"):
-            raise ValueError(
-                "DirectML does not support ONNX export or differential privacy."
-            )
+        _validate_directml(parameters, precision)
         accelerator = DirectMLAccelerator()
         if not accelerator.is_available():
             raise RuntimeError(
@@ -137,12 +149,12 @@ def trainer_device_options(parameters: dict) -> dict:
         device = accelerator.get_parallel_devices(devices)[0]
         strategy = _DirectMLStrategy(device=device)
 
-    return dict(
-        accelerator=accelerator,
-        strategy=strategy,
-        devices=devices,
-        num_nodes=num_nodes,
-        precision=precision,
+    return {
+        "accelerator": accelerator,
+        "strategy": strategy,
+        "devices": devices,
+        "num_nodes": num_nodes,
+        "precision": precision,
         # DirectML needs tensor version counters. Lightning uses no_grad here.
-        inference_mode=parameters.get("accelerator") != "directml",
-    )
+        "inference_mode": parameters.get("accelerator") != "directml",
+    }

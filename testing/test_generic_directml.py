@@ -122,6 +122,55 @@ def test_directml_invalid_adapter(monkeypatch, devices):
         trainer_device_options({**_parameters(), "devices": devices})
 
 
+def _write_inputs(
+    tmp_path: Path, presplit: bool, num_channels: int
+) -> tuple[str, Path, list[Path]]:
+    """Build PNG inputs or pre-split volumes with nonunit spacing."""
+    rows = []
+    ext = ".nii.gz" if presplit else ".png"
+    for i in range(3 if presplit else 2):
+        mask = np.zeros((32, 48), dtype=np.uint8)
+        mask[4 + i : 20, 5:26] = 1
+        if presplit:
+            mask = np.stack([mask, np.flipud(mask), mask])
+        image, label = tmp_path / f"image{i}{ext}", tmp_path / f"label{i}{ext}"
+        for path, array in ((image, mask * 200), (label, mask)):
+            scan = sitk.GetImageFromArray(array)
+            if presplit:
+                scan.SetSpacing((0.8, 1.2, 3.0))
+                scan.SetOrigin((5.0, -7.0, 22.0))
+            sitk.WriteImage(scan, str(path))
+        rows.append([f"case{i}", *([image] * num_channels), label])
+    csv = tmp_path / "data.csv"
+    channels = [f"Channel_{i}" for i in range(num_channels)]
+    data = pd.DataFrame(rows, columns=["SubjectID", *channels, "Label"])
+    data.to_csv(csv, index=False)
+    training_csv = str(csv)
+    if presplit:
+        paths = [tmp_path / f"{name}.csv" for name in ("train", "valid", "test")]
+        for index, path in enumerate(paths):
+            data.iloc[[index]].to_csv(path, index=False)
+        training_csv = ",".join(map(str, paths))
+        data.drop(columns="Label").to_csv(csv, index=False)
+    return training_csv, csv, [row[1] for row in rows]
+
+
+def _check_masks(model_dir: Path, inputs: list[Path]) -> None:
+    """Verify that every input yielded exactly one mask on the same image grid."""
+    output_dir = model_dir / "output_inference"
+    assert len(list(output_dir.glob("*/*_seg_process_rank_0.*"))) == len(inputs)
+    for index, source in enumerate(inputs):
+        scan = sitk.ReadImage(str(source))
+        subject = f"case{index}"
+        ext = "".join(source.suffixes)
+        path = output_dir / subject / f"{subject}_seg_process_rank_0{ext}"
+        prediction = sitk.ReadImage(str(path))
+        assert prediction.GetSize() == scan.GetSize()
+        assert prediction.GetSpacing() == pytest.approx(scan.GetSpacing())
+        assert prediction.GetOrigin() == pytest.approx(scan.GetOrigin())
+        assert prediction.GetDirection() == pytest.approx(scan.GetDirection())
+
+
 @pytest.mark.parametrize("accelerator", ["cpu", "directml"])
 @pytest.mark.parametrize("presplit", [False, True])
 def test_segmentation_2d_roundtrip(
@@ -139,32 +188,9 @@ def test_segmentation_2d_roundtrip(
         params["model"]["num_channels"] = 4
     config = tmp_path / "config.yaml"
     config.write_text(yaml.safe_dump(params))
-    rows = []
-    ext = ".nii.gz" if presplit else ".png"
-    for i in range(3 if presplit else 2):
-        mask = np.zeros((32, 32), dtype=np.uint8)
-        mask[4 + i : 20, 5:26] = 1
-        if presplit:
-            mask = np.stack([mask, np.flipud(mask), mask])
-        image, label = tmp_path / f"image{i}{ext}", tmp_path / f"label{i}{ext}"
-        for path, array in ((image, mask * 200), (label, mask)):
-            scan = sitk.GetImageFromArray(array)
-            if presplit:
-                scan.SetSpacing((0.8, 1.2, 3.0))
-                scan.SetOrigin((5.0, -7.0, 22.0))
-            sitk.WriteImage(scan, str(path))
-        rows.append([f"case{i}", *([image] * params["model"]["num_channels"]), label])
-    csv = tmp_path / "data.csv"
-    channels = [f"Channel_{i}" for i in range(params["model"]["num_channels"])]
-    data = pd.DataFrame(rows, columns=["SubjectID", *channels, "Label"])
-    data.to_csv(csv, index=False)
-    training_csv = str(csv)
-    if presplit:
-        paths = [tmp_path / f"{name}.csv" for name in ("train", "valid", "test")]
-        for index, path in enumerate(paths):
-            data.iloc[[index]].to_csv(path, index=False)
-        training_csv = ",".join(map(str, paths))
-        data.drop(columns="Label").to_csv(csv, index=False)
+    training_csv, csv, inputs = _write_inputs(
+        tmp_path, presplit, params["model"]["num_channels"]
+    )
     model_dir = tmp_path / "model"
     devices = set()
     predictions = []
@@ -188,14 +214,7 @@ def test_segmentation_2d_roundtrip(
     assert devices == {(expected, expected)}
     assert predictions
 
-    masks = list((model_dir / "output_inference").glob(f"*/*_seg_process_rank_0{ext}"))
-    assert len(masks) == len(rows)
-    for path in masks:
-        prediction = sitk.ReadImage(str(path))
-        assert prediction.GetSize() == scan.GetSize()
-        assert prediction.GetSpacing() == pytest.approx(scan.GetSpacing())
-        assert prediction.GetOrigin() == pytest.approx(scan.GetOrigin())
-        assert prediction.GetDirection() == pytest.approx(scan.GetDirection())
+    _check_masks(model_dir, inputs)
     checkpoint = model_dir / (params["model"]["architecture"] + "_best.pth.tar")
     state = torch.load(checkpoint, weights_only=False)
     assert all(t.device.type == "cpu" for t in state["model_state_dict"].values())
