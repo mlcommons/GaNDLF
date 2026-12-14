@@ -83,7 +83,7 @@ class DirectMLAccelerator(Accelerator):
         )
 
     def teardown(self) -> None:
-        """DirectML owns the adapter lifetime."""
+        """Let DirectML manage the adapter lifetime."""
 
 
 def _validate_directml(parameters: dict, precision: str) -> None:
