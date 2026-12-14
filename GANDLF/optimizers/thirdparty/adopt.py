@@ -8,7 +8,6 @@ from torch import Tensor
 from torch.optim.optimizer import (
     _capturable_doc,
     _default_to_fused_or_foreach,
-    _device_dtype_check_for_fused,
     _differentiable_doc,
     _disable_dynamo_if_unsupported,
     _foreach_doc,
@@ -79,18 +78,7 @@ class ADOPT(Optimizer):
         super().__init__(params, defaults)
 
         if fused:
-            # TODO: support fused
             raise RuntimeError("`fused` is not currently supported")
-
-            if differentiable:
-                raise RuntimeError("`fused` does not support `differentiable`")
-            self._step_supports_amp_scaling = True
-            # TODO(crcrpar): [low prec params & their higher prec copy]
-            # Support AMP with FP16/BF16 model params which would need
-            # higher prec copy of params to do update math in higher prec to
-            # alleviate the loss of information.
-            if foreach:
-                raise RuntimeError("`fused` and `foreach` cannot be `True` together.")
 
     def __setstate__(self, state):
         super().__setstate__(state)
@@ -130,7 +118,7 @@ class ADOPT(Optimizer):
                 # Lazy state initialization
                 if len(state) == 0:
                     if group["fused"]:
-                        _device_dtype_check_for_fused(p)
+                        raise RuntimeError("`fused` is not currently supported")
                     # note(crcrpar): [special device hosting for step]
                     # Deliberately host `step` on CPU if both capturable and fused are off.
                     # This is because kernel launches are costly on CUDA and XLA.
@@ -467,12 +455,9 @@ def adopt(
 
     if foreach and torch.jit.is_scripting():
         raise RuntimeError("torch.jit.script not supported with foreach optimizers")
-    if fused and torch.jit.is_scripting():
-        raise RuntimeError("torch.jit.script not supported with fused optimizers")
-
-    if fused and not torch.jit.is_scripting():
-        func = _fused_adopt
-    elif foreach and not torch.jit.is_scripting():
+    if fused:
+        raise RuntimeError("`fused` is not currently supported")
+    if foreach and not torch.jit.is_scripting():
         func = _multi_tensor_adopt
     else:
         func = _single_tensor_adopt
