@@ -6,7 +6,24 @@ from GANDLF.compute.generic import (
     InferenceSubsetDataParserRadiology,
 )
 from torch.utils.data import DataLoader as TorchDataLoader
+from torchio import Queue
 from copy import deepcopy
+
+
+def _loader_options(parameters: dict, dataset) -> dict:
+    """Only enable prefetching when the loader uses worker processes."""
+    # TorchIO queues run their own workers. A second worker pool would try
+    # to pickle the queue's active iterator on systems using spawn.
+    workers = (
+        0 if isinstance(dataset, Queue) else parameters.get("num_workers_dataloader", 1)
+    )
+    return {
+        "num_workers": workers,
+        "pin_memory": parameters.get("pin_memory_dataloader", False),
+        "prefetch_factor": parameters.get("prefetch_factor_dataloader", 2)
+        if workers
+        else None,
+    }
 
 
 class GandlfTrainingDatamodule(pl.LightningDataModule):
@@ -49,11 +66,7 @@ class GandlfTrainingDatamodule(pl.LightningDataModule):
             dataset,
             batch_size=batch_size,
             shuffle=shuffle,
-            num_workers=self.updated_parameters_dict.get("num_workers_dataloader", 1),
-            pin_memory=self.updated_parameters_dict.get("pin_memory_dataloader", False),
-            prefetch_factor=self.updated_parameters_dict.get(
-                "prefetch_factor_dataloader", 2
-            ),
+            **_loader_options(self.updated_parameters_dict, dataset),
         )
 
     @property
@@ -105,15 +118,7 @@ class GandlfInferenceDatamodule(pl.LightningDataModule):
                 self.inference_dataset,
                 batch_size=1,
                 shuffle=False,
-                num_workers=self.updated_parameters_dict.get(
-                    "num_workers_dataloader", 1
-                ),
-                pin_memory=self.updated_parameters_dict.get(
-                    "pin_memory_dataloader", False
-                ),
-                prefetch_factor=self.updated_parameters_dict.get(
-                    "prefetch_factor_dataloader", 2
-                ),
+                **_loader_options(self.updated_parameters_dict, self.inference_dataset),
             )
         elif self.parameters_dict["modality"] in ["path", "histo"]:
             return self.dataframe.iterrows()

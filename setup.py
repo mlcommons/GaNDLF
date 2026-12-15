@@ -38,7 +38,9 @@ toplevel_package_excludes = ["testing*"]
 # specifying version for `black` separately because it is also used to [check for lint](https://github.com/mlcommons/GaNDLF/blob/master/.github/workflows/black.yml)
 black_version = "23.11.0"
 requirements = [
-    "torch==2.7.1",
+    "torch==2.7.1; sys_platform != 'win32'",
+    # DirectML pins 2.4.1. Keep 2.7.1 as the newest supported Windows build.
+    "torch>=2.4.1,!=2.5.*,!=2.6.*,!=2.7.0,<=2.7.1; sys_platform == 'win32'",
     f"black=={black_version}",
     "lightning==2.5.2",
     "numpy==1.26.4",
@@ -137,6 +139,9 @@ if __name__ == "__main__":
             "PyTorch-based framework that handles segmentation/regression/classification using various DL architectures for medical imaging."
         ),
         install_requires=requirements,
+        extras_require={
+            "directml": ["torch-directml==0.2.5.dev240914; sys_platform == 'win32'"]
+        },
         license="Apache-2.0",
         long_description=readme,
         long_description_content_type="text/markdown",

@@ -6,6 +6,7 @@ import pandas as pd
 import torch
 from GANDLF.utils import get_unique_timestamp
 import lightning.pytorch as pl
+from GANDLF.compute.accelerator import trainer_device_options
 from GANDLF.models.lightning_module import GandlfLightningModule
 from GANDLF.data.lightning_datamodule import GandlfInferenceDatamodule
 
@@ -43,35 +44,6 @@ def InferenceManager(
     n_folds = parameters["nested_training"]["validation"]
     modelDir_split = modelDir.split(",") if "," in modelDir else [modelDir]
 
-    # This should be handled by config parser
-    accelerator = parameters.get("accelerator", "auto")
-    allowed_accelerators = ["cpu", "gpu", "auto"]
-    # codacy ignore Generic/ReDoS: This is not a SQL query, it's an error message.
-    assert (
-        accelerator in allowed_accelerators
-    ), f"Invalid accelerator selected: {accelerator}. Please select from {allowed_accelerators}"
-    strategy = parameters.get("strategy", "auto")
-    allowed_strategies = ["auto", "ddp"]
-    # codacy ignore Generic/ReDoS: This is not a SQL query, it's an error message.
-    assert (
-        strategy in allowed_strategies
-    ), f"Invalid strategy selected: {strategy}. Please select from {allowed_strategies}"
-    precision = parameters.get("precision", "32")
-    allowed_precisions = [
-        "64",
-        "64-true",
-        "32",
-        "32-true",
-        "16",
-        "16-mixed",
-        "bf16",
-        "bf16-mixed",
-    ]
-    # codacy ignore Generic/ReDoS: This is not a SQL query, it's an error message.
-    assert (
-        precision in allowed_precisions
-    ), f"Invalid precision selected: {precision}. Please select from {allowed_precisions}"
-
     averaged_probs_list = []
     for current_modelDir in modelDir_split:
         fold_dirs = (
@@ -94,12 +66,8 @@ def InferenceManager(
         probs_list = None
         for fold_dir in fold_dirs:
             trainer = pl.Trainer(
-                accelerator=accelerator,
-                strategy=strategy,
+                **trainer_device_options(parameters),
                 fast_dev_run=False,
-                devices=parameters.get("devices", "auto"),
-                num_nodes=parameters.get("num_nodes", 1),
-                precision=precision,
                 gradient_clip_algorithm=parameters["clip_mode"],
                 gradient_clip_val=parameters["clip_grad"],
                 max_epochs=parameters["num_epochs"],

@@ -17,6 +17,7 @@ from copy import deepcopy
 from statistics import mean
 from multiprocessing import Lock
 from torch.optim.lr_scheduler import ReduceLROnPlateau
+from lightning.fabric.utilities import move_data_to_device
 from lightning.pytorch.strategies import DDPStrategy
 from lightning.pytorch.utilities import rank_zero_only
 
@@ -147,13 +148,17 @@ class GandlfLightningModule(pl.LightningModule):
             save_path (str): The path to save the model to.
             onnx_export (bool): Whether to export the model to ONNX format
         """
+        state = {
+            "epoch": epoch,
+            "model_state_dict": self.model.state_dict(),
+            "optimizer_state_dict": self.optimizers().optimizer.state_dict(),
+            "loss": self.current_best_loss,
+        }
+        if self.device.type == "privateuseone":
+            # Older CPU-only runtimes cannot remap serialized DirectML tensors.
+            state = move_data_to_device(state, "cpu")
         save_model(
-            {
-                "epoch": epoch,
-                "model_state_dict": self.model.state_dict(),
-                "optimizer_state_dict": self.optimizers().optimizer.state_dict(),
-                "loss": self.current_best_loss,
-            },
+            state,
             model=self.model,
             params=self.params,
             path=save_path,
@@ -309,7 +314,13 @@ class GandlfLightningModule(pl.LightningModule):
         """
         if os.path.exists(load_path):
             try:
-                checkpoint_dict = load_model(load_path, self.device)
+                # load_state_dict copies CPU weights to the existing device.
+                location = (
+                    torch.device("cpu")
+                    if self.device.type == "privateuseone"
+                    else self.device
+                )
+                checkpoint_dict = load_model(load_path, location)
                 version_check(
                     self.params["version"], version_to_check=checkpoint_dict["version"]
                 )
@@ -418,6 +429,10 @@ class GandlfLightningModule(pl.LightningModule):
             print("Hostname :", os.environ.get("HOSTNAME"), flush=True)
 
     def _print_model_summary(self):
+        if self.device.type == "privateuseone":
+            # torchinfo inspects raw storage, which opaque DirectML tensors lack.
+            # Lightning still reports the module tree and parameter count.
+            return
         print_model_summary(
             self.model,
             self.params["batch_size"],

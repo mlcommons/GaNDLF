@@ -6,13 +6,13 @@ import pickle
 import shutil
 import pandas as pd
 from pathlib import Path
-from warnings import warn
 
 import lightning.pytorch as pl
 from lightning.pytorch.profilers import PyTorchProfiler
 from lightning.pytorch.tuner import Tuner as LightningTuner
 
 from GANDLF.utils import get_dataframe, split_data
+from GANDLF.compute.accelerator import trainer_device_options
 from GANDLF.models.lightning_module import GandlfLightningModule
 from GANDLF.data.lightning_datamodule import GandlfTrainingDatamodule
 
@@ -114,46 +114,9 @@ def TrainingManager(
         datamodule = GandlfTrainingDatamodule(data_dict_files, parameters)
         parameters = datamodule.updated_parameters_dict
 
-        # This entire section should be handled in config parser
-
-        accelerator = parameters.get("accelerator", "auto")
-        allowed_accelerators = ["cpu", "gpu", "auto"]
-        # codacy ignore Generic/ReDoS: This is not a SQL query, it's an error message.
-        assert (
-            accelerator in allowed_accelerators
-        ), f"Invalid accelerator selected: {accelerator}. Please select from {allowed_accelerators}"
-        strategy = parameters.get("strategy", "auto")
-        allowed_strategies = ["auto", "ddp"]
-        # codacy ignore Generic/ReDoS: This is not a SQL query, it's an error message.
-        assert (
-            strategy in allowed_strategies
-        ), f"Invalid strategy selected: {strategy}. Please select from {allowed_strategies}"
-        precision = parameters.get("precision", "32")
-        allowed_precisions = [
-            "64",
-            "64-true",
-            "32",
-            "32-true",
-            "16",
-            "16-mixed",
-            "bf16",
-            "bf16-mixed",
-        ]
-        # codacy ignore Generic/ReDoS: This is not a SQL query, it's an error message.
-        assert (
-            precision in allowed_precisions
-        ), f"Invalid precision selected: {precision}. Please select from {allowed_precisions}"
-
-        warn(
-            f"Configured to use {accelerator} with {strategy} for training, but current development configuration will force single-device only training."
-        )
         trainer = pl.Trainer(
-            accelerator=accelerator,
-            strategy=strategy,
+            **trainer_device_options(parameters),
             fast_dev_run=False,
-            devices=parameters.get("devices", "auto"),
-            num_nodes=parameters.get("num_nodes", 1),
-            precision=precision,
             gradient_clip_algorithm=parameters["clip_mode"],
             gradient_clip_val=parameters["clip_grad"],
             max_epochs=parameters["num_epochs"],
@@ -237,40 +200,9 @@ def TrainingManager_split(
     datamodule = GandlfTrainingDatamodule(data_dict_files, parameters)
     parameters = datamodule.updated_parameters_dict
 
-    # This entire section should be handled in config parser
-
-    accelerator = parameters.get("accelerator", "auto")
-    allowed_accelerators = ["cpu", "gpu", "auto"]
-    assert (
-        accelerator in allowed_accelerators
-    ), f"Invalid accelerator selected: {accelerator}. Please select from {allowed_accelerators}"
-    strategy = parameters.get("strategy", "auto")
-    allowed_strategies = ["auto", "ddp"]
-    assert (
-        strategy in allowed_strategies
-    ), f"Invalid strategy selected: {strategy}. Please select from {allowed_strategies}"
-    precision = parameters.get("precision", "32")
-    allowed_precisions = [
-        "64",
-        "64-true",
-        "32",
-        "32-true",
-        "16",
-        "16-mixed",
-        "bf16",
-        "bf16-mixed",
-    ]
-    assert (
-        precision in allowed_precisions
-    ), f"Invalid precision selected: {precision}. Please select from {allowed_precisions}"
-
     trainer = pl.Trainer(
-        accelerator=accelerator,
-        strategy=strategy,
+        **trainer_device_options(parameters),
         fast_dev_run=False,
-        devices=parameters.get("devices", "auto"),
-        num_nodes=parameters.get("num_nodes", 1),
-        precision=precision,
         gradient_clip_algorithm=parameters["clip_mode"],
         gradient_clip_val=parameters["clip_grad"],
         max_epochs=parameters["num_epochs"],

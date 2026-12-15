@@ -35,6 +35,7 @@ arxiv
 asarray
 astype
 atleast
+atol
 augs
 auroc
 autobuild
@@ -139,16 +140,18 @@ dicelog
 dicom
 dicomanonymizer
 digestpath
+directml
 disaggregating
 discussioncomment
 distilbert
 DLF
+dml
 DNN
 dockerfiles
 dockerized
 dockertag
 doi
-Dokania
+Dokania's
 dotnet
 downsamp
 downsample
@@ -185,6 +188,7 @@ filereader
 fillna
 finetuned
 flaim
+flipud
 fnull
 frgfm
 fromarray
@@ -264,7 +268,7 @@ JDu
 JSTARS
 Junwen
 jupyter
-Jupyterlab
+jupyterlab
 kaiming
 kakumarabhishek
 Karargyris
@@ -376,6 +380,7 @@ ndim
 ndimage
 ndlf
 nesterov
+networkx
 neuroimage
 nfnets
 nibabel
@@ -386,7 +391,9 @@ nih
 nii
 nlabel
 nnf
+noconftest
 nonroot
+nonunit
 normtype
 notsigned
 novograd
@@ -430,6 +437,7 @@ Prashant
 prcomment
 predmask
 preds
+privateuseone
 probs
 Prunner
 prv
@@ -491,9 +499,10 @@ rocm
 rocmdocs
 Ronneberger
 rowvar
+rtol
 ruifrok
-runnning
 runtest
+runtimes
 Saltz
 samplewise
 Sarthak
